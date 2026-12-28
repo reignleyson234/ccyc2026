@@ -1,0 +1,6 @@
+# Verification
+- Automated isolated Miniflare D1 workflow: PASS. Registration, private code lookup, approval, generated volunteer sign-in, role restriction, unique QR check-ins, duplicate-scan preservation, review gate, release-time gate, stable certificate reference, private template access, independent verification, revocation, CSV import deduplication.
+- Wrangler remote deployment dry run: PASS. D1 and static-assets bindings recognized, Worker bundle approximately 243 KiB (228 KiB gzip).
+- Browser smoke test using test API fixtures: PASS. Participant code screen renders QR and generates a 2.7 MB PDF using the original artwork; visual inspection confirmed the name, provided seals, original signatory and QR have separate space. CSV, XLSX and DOCX browser generation succeeded. Admin sign-in page loaded. No browser JavaScript errors in these tests.
+- Real Cloudflare account deployment, live camera scanning on a device, actual Google Form import from your account and production traffic/load have not been exercised. A local Wrangler dev server could not start due to the execution environment's interface-address restriction; the API was tested in the separate Miniflare runtime and browser with fixtures.
+- Test records, sample PDFs and test credentials are not included in production data.

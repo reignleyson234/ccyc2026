@@ -1,0 +1,14 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "ccyc2026",
+  "main": "src/worker.mjs",
+  "compatibility_date": "2026-12-28",
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api", "/api/*"] },
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "ccyc2026",
+    "database_id": "1f35ab9c-da97-4c33-8c46-6ce53374d8b2"
+  }],
+  "rules": [{ "type": "Data", "globs": ["**/*.webp"], "fallthrough": true }],
+  "workers_dev": true
+}

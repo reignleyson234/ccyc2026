@@ -1,0 +1,30 @@
+PRAGMA foreign_keys = ON;
+CREATE TABLE IF NOT EXISTS ccyc_users (
+ id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('admin','volunteer')),
+ password_hash TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE TABLE IF NOT EXISTS ccyc_sessions (
+ token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES ccyc_users(id) ON DELETE CASCADE, credential_tag TEXT NOT NULL,
+ expires_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS session_expiry ON ccyc_sessions(expires_at);
+CREATE TABLE IF NOT EXISTS ccyc_participants (
+ id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT UNIQUE NOT NULL, age TEXT DEFAULT '', sex TEXT DEFAULT '', phone TEXT DEFAULT '', address TEXT DEFAULT '',
+ organization TEXT DEFAULT '', position TEXT DEFAULT '', source TEXT NOT NULL DEFAULT 'Website',
+ created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+ status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','denied')),
+ pass_code TEXT UNIQUE NOT NULL, tracking_code TEXT UNIQUE NOT NULL,
+ attended_at TEXT, attendance_method TEXT, attendance_by TEXT,
+ attendance_review TEXT NOT NULL DEFAULT 'unreviewed' CHECK(attendance_review IN ('unreviewed','approved','rejected')),
+ reviewed_at TEXT, reviewed_by TEXT, cert_ref TEXT UNIQUE, cert_issued_at TEXT, cert_name TEXT
+);
+CREATE INDEX IF NOT EXISTS ccyc_status ON ccyc_participants(status,attendance_review);
+CREATE TABLE IF NOT EXISTS ccyc_settings (
+ id INTEGER PRIMARY KEY CHECK(id=1), registration_open INTEGER NOT NULL DEFAULT 1, scan_open INTEGER NOT NULL DEFAULT 0,
+ release_enabled INTEGER NOT NULL DEFAULT 0, release_at TEXT NOT NULL DEFAULT '2026-12-31T07:00:00.000Z'
+);
+INSERT OR IGNORE INTO ccyc_settings(id) VALUES(1);
+CREATE TABLE IF NOT EXISTS ccyc_audit (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')), actor TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ccyc_rate (k TEXT PRIMARY KEY,n INTEGER NOT NULL,until_at INTEGER NOT NULL);
