@@ -1,4 +1,5 @@
 import certificateTemplate from '../private/certificate.webp';
+import originalCertificate from '../private/certificate-v1.webp';
 const enc=new TextEncoder();
 const now=()=>new Date().toISOString();
 const clean=(v,max=200)=>String(v??'').trim().slice(0,max);
@@ -11,13 +12,18 @@ const digest=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-
 const safeEqual=(a,b)=>{a=String(a);b=String(b);let diff=a.length^b.length;for(let i=0;i<Math.max(a.length,b.length);i++)diff|=(a.charCodeAt(i)||0)^(b.charCodeAt(i)||0);return diff===0};
 const security={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY'};
 const json=(data,status=200,headers={})=>new Response(JSON.stringify(data),{status,headers:{...security,'Content-Type':'application/json; charset=utf-8',...headers}});
-const template=()=>new Response(certificateTemplate,{headers:{...security,'Content-Type':'image/webp'}});
+const imageResponse=(bytes,type='image/webp')=>new Response(bytes,{headers:{...security,'Content-Type':type}});
 const cookie=(r,t,seconds)=>'ccyc_session='+t+'; HttpOnly; SameSite=Strict; Path=/; Max-Age='+seconds+(new URL(r.url).protocol==='https:'?'; Secure':'');
 const sess=r=>(r.headers.get('cookie')||'').match(/(?:^|;\s*)ccyc_session=([\w-]+)/)?.[1]||'';
 const publicUser=u=>({id:u.id,name:u.name,role:u.role});
 const summary=r=>({id:r.id,name:r.name,organization:r.organization,status:r.status,attended_at:r.attended_at,attendance_review:r.attendance_review,cert_issued_at:r.cert_issued_at});
-const eligible=(r,s)=>r.status==='approved'&&!!r.attended_at&&r.attendance_review==='approved'&&!!s.release_enabled&&Date.now()>=Date.parse(s.release_at);
-const input=v=>{let r={name:clean(v.name,160),email:email(v.email),age:clean(v.age,35),sex:clean(v.sex,50),phone:clean(v.phone,60),address:clean(v.address,300),organization:clean(v.organization,240),position:clean(v.position,160)};assert(r.name&&validEmail(r.email),400,'A full name and valid email are required.');return r;};
+const eligible=(r,s)=>r.status==='approved'&&!!r.attended_at&&r.attendance_review==='approved'&&(!!s.template_ready||!!r.cert_ref)&&(!!s.release_override||!!s.release_enabled&&Date.now()>=Date.parse(s.release_at));
+const upper=(v,m)=>clean(v,m).normalize('NFC').replace(/\s+/g,' ').toUpperCase();
+const phoneNorm=v=>{let d=String(v??'').replace(/\D/g,'');if(d.length===12&&d.startsWith('63'))d='0'+d.slice(2);if(d.length===10&&d.startsWith('9'))d='0'+d;return d;};
+const orgKey=v=>upper(v,240).replace(/[^\p{L}\p{N}]/gu,'');
+const shortCode=()=>{let a='ABCDEFGHJKLMNPQRSTUVWXYZ23456789',b=crypto.getRandomValues(new Uint8Array(4));return 'CCYC2026-'+Array.from(b,x=>a[x%32]).join('');};
+const volunteerPW=()=>Array.from(crypto.getRandomValues(new Uint8Array(8)),x=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[x%32]).join('');
+const input=v=>{let r={name:upper(v.name,160),email:email(v.email),age:clean(v.age,35),sex:clean(v.sex,50),phone:phoneNorm(v.phone).slice(0,60),address:upper(v.address,300),organization:upper(v.organization,240),position:upper(v.position,160)};assert(r.name&&validEmail(r.email),400,'A full name and valid email are required.');return r;};
 const id=()=>crypto.randomUUID();
 const codeOK=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{32}$/.test(v);
 const referenceOK=v=>typeof v==='string'&&/^CERT-[A-Za-z0-9_-]{32}$/.test(v);
@@ -29,12 +35,12 @@ export default {async fetch(request,env){
  assert(request.method==='POST',405,'Use POST.');
  const origin=request.headers.get('origin');assert(!origin||origin===new URL(request.url).origin,403,'Origin not allowed.');
  assert(request.headers.get('content-type')?.includes('application/json'),415,'JSON required.');
- assert(Number(request.headers.get('content-length')||0)<250000,413,'Request too large.');
- const text=await request.text();assert(text.length<250000,413,'Request too large.');let b;try{b=JSON.parse(text)}catch{throw fail(400,'Invalid request.')}
+ assert(Number(request.headers.get('content-length')||0)<1200000,413,'Request too large.');
+ const text=await request.text();assert(text.length<1200000,413,'Request too large.');let b;try{b=JSON.parse(text)}catch{throw fail(400,'Invalid request.')}
  assert(b&&typeof b==='object'&&!Array.isArray(b),400,'Invalid request.');
  assert(env.DB,503,'Database binding DB is missing. Configure D1.');
  const db=env.DB, p=(s,params=[])=>db.prepare(s).bind(...params), one=(s,params=[])=>p(s,params).first(), all=async(s,params=[])=>(await p(s,params).all()).results, run=(s,params=[])=>p(s,params).run();
- const settings=()=>one('SELECT * FROM ccyc_settings WHERE id=1');
+ const settings=()=>one('SELECT s.*,v.google_open,v.release_override,v.active_template,v.template_ready FROM ccyc_settings s JOIN ccyc_v2_settings v ON v.id=s.id WHERE s.id=1');
  const audit=(actor,action,detail)=>run('INSERT INTO ccyc_audit(actor,action,detail) VALUES(?,?,?)',[actor,action,clean(detail,800)]);
  const person=id=>one('SELECT * FROM ccyc_participants WHERE id=?',[String(id||'')]);
  const ip=request.headers.get('CF-Connecting-IP')||'local';
@@ -42,15 +48,28 @@ export default {async fetch(request,env){
    const ms=Date.now(), k=await digest(key);
    const r=await one('INSERT INTO ccyc_rate(k,n,until_at) VALUES(?,1,?) ON CONFLICT(k) DO UPDATE SET n=CASE WHEN ccyc_rate.until_at<? THEN 1 ELSE ccyc_rate.n+1 END, until_at=CASE WHEN ccyc_rate.until_at<? THEN excluded.until_at ELSE ccyc_rate.until_at END RETURNING n',[k,ms+seconds*1000,ms,ms]);assert(r.n<=limit,429,'Too many attempts. Try again later.');
  }
- const addStatement=(r,source)=>p('INSERT INTO ccyc_participants(id,name,email,age,sex,phone,address,organization,position,source,pass_code,tracking_code) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(email) DO NOTHING RETURNING id,name,tracking_code,status',[id(),r.name,r.email,r.age,r.sex,r.phone,r.address,r.organization,r.position,source,'CCYC-'+random(),random()]);
+ const phoneSQL="substr(replace(replace(replace(replace(replace(phone,'+',''),' ',''),'-',''),'(',''),')',''),-10)";
+ const addStatement=(r,source)=>p("INSERT INTO ccyc_participants(id,name,email,age,sex,phone,address,organization,position,source,pass_code,tracking_code) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM ccyc_participants WHERE lower(email)=? OR (upper(trim(name))=? AND ?<>'' AND "+phoneSQL+"=?)) ON CONFLICT(email) DO NOTHING RETURNING id,name,tracking_code,status",[id(),r.name,r.email,r.age,r.sex,r.phone,r.address,r.organization,r.position,source,'CCYC-'+random(),random(),r.email,r.name,r.phone,r.phone.slice(-10)]);
  const add=async(v,source)=>addStatement(input(v),source).first();
  async function importRows(rows,source,actor){
    assert(Array.isArray(rows)&&rows.length<=25,400,'Import at most 25 rows per request.');
    const stmts=[],errors=[];for(const [i,v] of rows.entries())try{stmts.push(addStatement(input(v),source))}catch(e){errors.push({row:i+1,error:e.message})}
    const result=stmts.length?await db.batch(stmts):[];let added=result.filter(r=>r.results?.length||r.meta?.changes>0).length,skipped=stmts.length-added;
-   await audit(actor,'Import',added+' added; '+skipped+' existing');return {added,skipped,errors};
+   await audit(actor,'Import',added+' added; '+skipped+' duplicate');return {added,skipped,errors};
  }
- const getCode=async()=>{assert(codeOK(b.code),404,'Invalid private access code.');const r=await one('SELECT * FROM ccyc_participants WHERE tracking_code=?',[b.code]);assert(r,404,'Private access code not found.');return r;};
+ const portalRow=id=>one('SELECT * FROM ccyc_portal WHERE participant_id=?',[id]);
+ async function ensurePortal(r){
+   let q=await portalRow(r.id);if(q)return q;
+   for(let n=0;n<12;n++){await run('INSERT OR IGNORE INTO ccyc_portal(participant_id,short_code,cert_template) VALUES(?,?,?)',[r.id,shortCode(),r.cert_ref?'v1':null]);q=await portalRow(r.id);if(q)return q;}
+   throw fail(503,'Could not allocate a unique access code. Retry.');
+ }
+ const pin=async(r,q)=>(await digest('ccyc-portal-key:'+r.tracking_code+':'+q.rotation)).slice(0,8).toUpperCase();
+ const portalCookie=(t,seconds)=>'ccyc_portal='+t+'; HttpOnly; SameSite=Strict; Path=/; Max-Age='+seconds+(new URL(request.url).protocol==='https:'?'; Secure':'');
+ const portalToken=()=>(request.headers.get('cookie')||'').match(/(?:^|;\s*)ccyc_portal=([\w-]+)/)?.[1]||'';
+ async function portalAuth(){const t=portalToken();assert(t,401,'Verify your access first.');const r=await one('SELECT p.*,q.short_code,q.reviewed_at AS profile_reviewed,q.rotation,q.cert_template FROM ccyc_portal_sessions x JOIN ccyc_participants p ON p.id=x.participant_id JOIN ccyc_portal q ON q.participant_id=p.id WHERE x.token_hash=? AND x.expires_at>? AND x.rotation=q.rotation',[await digest(t),now()]);assert(r,401,'Portal session expired. Verify your access again.');return r;}
+ async function portalInfo(r){let s=await settings(),q=await ensurePortal(r);return {...summary(r),name:r.name,phone:r.phone,email:r.email,shortCode:q.short_code,profileReviewed:!!q.reviewed_at,pass:r.status==='approved'&&q.reviewed_at?r.pass_code:null,certificateReady:!!q.reviewed_at&&eligible(r,s),release_at:s.release_enabled?s.release_at:null,override:!!s.release_override,templateReady:!!s.template_ready};}
+ async function templateMeta(t){if(t==='v1')return {id:'v1',title:'Original template',name_y:.442};if(t==='v2')return {id:'v2',title:'New supplied template (unsigned)',name_y:.424};let r=await one('SELECT id,title,name_y FROM ccyc_templates WHERE id=?',[t]);assert(r,404,'Template not found.');return r;}
+ async function templateImage(t){if(t==='v1')return imageResponse(originalCertificate);if(t==='v2')return imageResponse(certificateTemplate);let r=await one('SELECT media_type,image_base64 FROM ccyc_templates WHERE id=?',[t]);assert(r,404,'Template not found.');return imageResponse(Uint8Array.fromBase64?Uint8Array.fromBase64(r.image_base64):Uint8Array.from(atob(r.image_base64),c=>c.charCodeAt(0)),r.media_type);}
  const adminReady=()=>validEmail(email(env.ADMIN_EMAIL))&&typeof env.ADMIN_PASSWORD==='string'&&env.ADMIN_PASSWORD.length>=12;
  const adminTag=()=>digest('admin-auth:'+email(env.ADMIN_EMAIL)+':'+env.ADMIN_PASSWORD);
  const volunteerHash=async password=>{const salt=random();return salt+':'+await digest(salt+':'+password)};
@@ -63,21 +82,37 @@ export default {async fetch(request,env){
   return u;
  }
  async function issue(r,actor){
-   const s=await settings();assert(eligible(r,s),409,'Certificate locked. Registration, attendance approval and the release time are required.');
-   // The UPDATE is atomic and checks the gate again on the database. The original reference stays stable until revoked.
-   const out=await one("UPDATE ccyc_participants SET cert_ref=coalesce(cert_ref,?),cert_issued_at=coalesce(cert_issued_at,?),cert_name=coalesce(cert_name,name) WHERE id=? AND status='approved' AND attended_at IS NOT NULL AND attendance_review='approved' AND EXISTS(SELECT 1 FROM ccyc_settings WHERE id=1 AND release_enabled=1 AND release_at<=?) RETURNING cert_ref,cert_issued_at,cert_name",[ 'CERT-'+random(),now(),r.id,now()]);
-   assert(out,409,'Certificate is no longer eligible.');
+   const s=await settings();assert(eligible(r,s),409,'Certificate pending: approved registration, valid attendance, a ready template and release are required.');
+   const q=await ensurePortal(r);
+   const result=await db.batch([p("UPDATE ccyc_participants SET cert_ref=coalesce(cert_ref,?),cert_issued_at=coalesce(cert_issued_at,?),cert_name=coalesce(cert_name,name) WHERE id=? AND status='approved' AND attended_at IS NOT NULL AND attendance_review='approved' AND EXISTS(SELECT 1 FROM ccyc_settings s JOIN ccyc_v2_settings v ON s.id=v.id WHERE s.id=1 AND (v.template_ready=1 OR ccyc_participants.cert_ref IS NOT NULL) AND (v.release_override=1 OR (s.release_enabled=1 AND s.release_at<=?))) RETURNING cert_ref,cert_issued_at,cert_name",['CERT-'+random(),now(),r.id,now()]),p("UPDATE ccyc_portal SET cert_template=coalesce(cert_template,?) WHERE participant_id=? AND EXISTS(SELECT 1 FROM ccyc_participants WHERE id=? AND cert_ref IS NOT NULL)",[r.cert_ref?'v1':s.active_template,r.id,r.id])]);
+   const out=result[0].results[0];assert(out,409,'Certificate is no longer eligible.');
    if(!r.cert_ref)await audit(actor,'Certificate issued',r.name);
-   return {name:out.cert_name,reference:out.cert_ref,issuedAt:out.cert_issued_at};
+   const t=await portalRow(r.id),meta=await templateMeta(t.cert_template||'v1');
+   return {name:out.cert_name,reference:out.cert_ref,issuedAt:out.cert_issued_at,name_y:meta.name_y};
  }
  const a=b.action;
- if(a==='publicSettings'){const s=await settings();assert(s,503,'Run schema.sql on D1.');return json({open:!!s.registration_open});}
- if(a==='register'){await rate('reg:'+ip,300,3600);assert((await settings()).registration_open,409,'Registration is closed.');assert(b.consent===true,400,'Consent is required.');const r=input(b);assert(r.age&&r.sex&&r.phone&&r.address&&r.organization&&r.position,400,'Complete all required fields.');const created=await add(r,'Website');assert(created,409,'Already registered. Ask the congress team privately for your access code.');await audit('Website','Registration received',created.name);return json({tracking:created.tracking_code});}
- if(['track','claimCertificate','certificateTemplate'].includes(a)){
-   await rate('access:'+ip,1500,600);const r=await getCode();const s=await settings();
-   if(a==='track')return json({...summary(r),pass:r.status==='approved'?r.pass_code:null,certificateReady:eligible(r,s),release_at:s.release_enabled?s.release_at:null});
+ if(a==='publicSettings'){const s=await settings();assert(s,503,'Run the V2 migration on D1.');return json({open:!!s.registration_open,googleOpen:!!s.google_open});}
+ if(a==='register'){await rate('reg:'+ip,300,3600);assert((await settings()).registration_open,409,'Final portal registration is closed.');assert(b.consent===true,400,'Consent is required.');const r=input(b);assert(r.age&&r.sex&&r.phone&&r.address&&r.organization&&r.position,400,'Complete all required fields.');const created=await add(r,'Website');assert(created,409,'Already registered. Ask the congress team privately for your access code.');const q=await ensurePortal(created);await audit('Website','Registration received',created.name);return json({tracking:q.short_code,pin:await pin(created,q)});}
+ if(a==='portalLogin'){
+   const key=clean(b.identifier,254),privateKey=clean(b.pin,80).toUpperCase();
+   await rate('portal-ip:'+ip,500,900);await rate('portal-key:'+key.toUpperCase(),10,900);
+   let candidates=[];
+   const old=codeOK(key);if(old) {const r=await one('SELECT * FROM ccyc_participants WHERE tracking_code=?',[key]);if(r)candidates=[r];}
+   else if(/^CCYC2026-[A-Z2-9]{4}$/i.test(key)) candidates=await all('SELECT p.* FROM ccyc_participants p JOIN ccyc_portal q ON q.participant_id=p.id WHERE q.short_code=?',[key.toUpperCase()]);
+   else if(validEmail(email(key))) candidates=await all('SELECT * FROM ccyc_participants WHERE lower(email)=? LIMIT 5',[email(key)]);
+   else if(phoneNorm(key).length>=10&&phoneNorm(key).length<=15)candidates=await all('SELECT * FROM ccyc_participants WHERE '+phoneSQL+'=? LIMIT 12',[phoneNorm(key).slice(-10)]);
+   let match=null,matchQ=null;for(const r of candidates){const q=await portalRow(r.id);if(old||q&&safeEqual(await pin(r,q),privateKey)){match=r;matchQ=q||await ensurePortal(r);break;}}
+   assert(match,401,'Access not verified. Enter the private verification key from your access slip or ask the organizer.');
+   const token=random();await run('INSERT INTO ccyc_portal_sessions(token_hash,participant_id,rotation,expires_at) VALUES(?,?,?,?)',[await digest(token),match.id,matchQ.rotation,new Date(Date.now()+30*86400000).toISOString()]);return json(await portalInfo(match),200,{'Set-Cookie':portalCookie(token,30*86400)});
+ }
+ if(a==='portalLogout'){let t=portalToken();if(t)await run('DELETE FROM ccyc_portal_sessions WHERE token_hash=?',[await digest(t)]);return json({ok:true},200,{'Set-Cookie':portalCookie('',0)});}
+ if(['portalMe','confirmProfile','claimCertificate','certificateTemplate'].includes(a)){
+   const r=await portalAuth();
+   if(a==='portalMe')return json(await portalInfo(r));
+   if(a==='confirmProfile'){assert(b.confirmed===true,400,'Confirm your profile first.');await run('UPDATE ccyc_portal SET reviewed_at=coalesce(reviewed_at,?) WHERE participant_id=?',[now(),r.id]);return json(await portalInfo(r));}
+   assert(r.profile_reviewed,409,'Review your information first.');
    if(a==='claimCertificate')return json(await issue(r,'Participant portal'));
-   assert(eligible(r,s)&&r.cert_ref,409,'Certificate is locked. Claim it first.');return template();
+   assert(eligible(r,await settings())&&r.cert_ref,409,'Certificate pending release.');return templateImage(r.cert_template||'v1');
  }
  if(a==='verifyCertificate'){await rate('verify:'+ip,1000,600);assert(referenceOK(b.reference),404,'Invalid certificate reference.');let r=await one("SELECT cert_name,cert_ref,cert_issued_at FROM ccyc_participants WHERE cert_ref=? AND cert_issued_at IS NOT NULL AND attendance_review='approved' AND attended_at IS NOT NULL AND status='approved'",[b.reference]);assert(r,404,'Certificate is not valid or has been revoked.');return json({name:r.cert_name,reference:r.cert_ref,issuedAt:r.cert_issued_at,valid:true});}
  if(a==='sheetImport'){assert(typeof env.IMPORT_SECRET==='string'&&env.IMPORT_SECRET.length>=24&&typeof b.secret==='string'&&safeEqual(env.IMPORT_SECRET,b.secret),403,'Import not authorized.');return json(await importRows(b.rows,'Google Forms','Google Forms sync'));}
@@ -100,34 +135,49 @@ export default {async fetch(request,env){
  if(a==='scan'){
    assert((await settings()).scan_open,409,'Attendance scanning is closed.');const code=clean(b.code,100);assert(/^CCYC-[A-Za-z0-9_-]{32}$/.test(code),400,'Invalid participant QR pass.');
    const r=await one('SELECT * FROM ccyc_participants WHERE pass_code=?',[code]);assert(r,404,'QR pass not found.');assert(r.status==='approved',409,'Registration is not approved.');
-   const updated=await one("UPDATE ccyc_participants SET attended_at=?,attendance_method='QR',attendance_by=?,attendance_review='unreviewed' WHERE id=? AND attended_at IS NULL AND status='approved' AND EXISTS(SELECT 1 FROM ccyc_settings WHERE id=1 AND scan_open=1) RETURNING *",[now(),u.email,r.id]);
+   const updated=await one("UPDATE ccyc_participants SET attended_at=?,attendance_method='QR',attendance_by=?,attendance_review='approved',reviewed_at=?,reviewed_by=? WHERE id=? AND attended_at IS NULL AND status='approved' AND EXISTS(SELECT 1 FROM ccyc_settings WHERE id=1 AND scan_open=1) RETURNING *",[now(),u.email,now(),u.email,r.id]);
    if(updated){await audit(u.email,'QR check-in',r.name);return json({duplicate:false,participant:summary(updated)});}
    const current=await person(r.id);assert(current?.attended_at&&current.status==='approved',409,'Attendance state changed; retry.');return json({duplicate:true,participant:summary(current)});
  }
  assert(u.role==='admin',403,'Administrator permission required.');
  if(a==='list'){
    const offset=Math.max(0,Math.min(Number(b.offset)||0,200000)), s=await settings();
-   const rows=await all('SELECT id,name,email,age,sex,phone,address,organization,position,source,created_at,status,attended_at,attendance_method,attendance_by,attendance_review,reviewed_at,reviewed_by,cert_issued_at,cert_ref FROM ccyc_participants ORDER BY created_at DESC,id LIMIT 200 OFFSET ?',[Math.floor(offset)]);
+   const rows=await all('SELECT p.id,p.name,p.email,p.age,p.sex,p.phone,p.address,p.organization,p.position,p.source,p.created_at,p.status,p.attended_at,p.attendance_method,p.attendance_by,p.attendance_review,p.reviewed_at,p.reviewed_by,p.cert_issued_at,p.cert_ref,q.short_code,q.reviewed_at AS profile_reviewed FROM ccyc_participants p LEFT JOIN ccyc_portal q ON q.participant_id=p.id ORDER BY p.created_at DESC,p.id LIMIT 200 OFFSET ?',[Math.floor(offset)]);
    return json({rows:rows.map(r=>({...r,certificateReady:eligible(r,s)})),settings:s,next:rows.length===200?offset+200:null});
  }
  if(a==='add'){const r=await add(b,'On-site');assert(r,409,'Email already registered.');await audit(u.email,'Manual registration',r.name);return json({id:r.id,tracking:r.tracking_code});}
  if(a==='import')return json(await importRows(b.rows,'Google Forms CSV',u.email));
  if(a==='team')return json(await all('SELECT id,email,name,role,active,created_at FROM ccyc_users ORDER BY role,created_at'));
  if(a==='volunteer'){
-   const e=email(b.email),name=clean(b.name,120),pw=random();assert(validEmail(e)&&name,400,'Name and valid email required.');assert(e!==email(env.ADMIN_EMAIL),409,'This email belongs to the administrator.');
+   const e=email(b.email),name=clean(b.name,120),pw=clean(b.password,200)||volunteerPW();assert(pw.length>=8&&pw.length<=64,400,'Volunteer password must be 8–64 characters.');assert(validEmail(e)&&name,400,'Name and valid email required.');assert(e!==email(env.ADMIN_EMAIL),409,'This email belongs to the administrator.');
    const r=await one("INSERT INTO ccyc_users(id,email,name,role,password_hash) VALUES(?,?,?,'volunteer',?) ON CONFLICT(email) DO NOTHING RETURNING id",[id(),e,name,await volunteerHash(pw)]);assert(r,409,'Email already exists.');await audit(u.email,'Volunteer created',name);return json({password:pw});
  }
  if(a==='volunteerAction'){
    const r=await one("SELECT * FROM ccyc_users WHERE id=? AND role='volunteer'",[String(b.id||'')]);assert(r,404,'Volunteer not found.');assert(['reset','enable','disable'].includes(b.mode),400,'Invalid action.');
-   const pw=b.mode==='reset'?random():null,stmt=pw?p('UPDATE ccyc_users SET password_hash=? WHERE id=?',[await volunteerHash(pw),r.id]):p('UPDATE ccyc_users SET active=? WHERE id=?',[b.mode==='enable'?1:0,r.id]);
+   const pw=b.mode==='reset'?(clean(b.password,200)||volunteerPW()):null;assert(!pw||pw.length>=8&&pw.length<=64,400,'Volunteer password must be 8–64 characters.');const stmt=pw?p('UPDATE ccyc_users SET password_hash=? WHERE id=?',[await volunteerHash(pw),r.id]):p('UPDATE ccyc_users SET active=? WHERE id=?',[b.mode==='enable'?1:0,r.id]);
    await db.batch([stmt,p('DELETE FROM ccyc_sessions WHERE user_id=?',[r.id])]);await audit(u.email,'Volunteer '+b.mode,r.name);return json({password:pw,ok:true});
  }
  if(a==='saveSettings'){
-   const d=new Date(b.release_at);assert(Number.isFinite(d.getTime())&&d.getTime()>=Date.parse('2026-12-31T15:00:00+08:00'),400,'Release must be on or after Dec 31, 2026, 3:00 PM PHT.');
-   await run('UPDATE ccyc_settings SET registration_open=?,scan_open=?,release_enabled=?,release_at=? WHERE id=1',[b.registration_open?1:0,b.scan_open?1:0,b.release_enabled?1:0,d.toISOString()]);await audit(u.email,'Settings saved',d.toISOString());return json({ok:true});
+   const d=new Date(b.release_at);assert(Number.isFinite(d.getTime()),400,'Enter a valid Philippine release date/time.');
+   const prev=await settings();assert(!b.release_enabled||d.getTime()>=Date.parse('2026-12-31T15:00:00+08:00')||b.release_override,400,'Use override to release before the event ends.');
+   await db.batch([p('UPDATE ccyc_settings SET registration_open=?,scan_open=?,release_enabled=?,release_at=? WHERE id=1',[b.registration_open?1:0,b.scan_open?1:0,b.release_enabled?1:0,d.toISOString()]),p('UPDATE ccyc_v2_settings SET google_open=?,release_override=? WHERE id=1',[b.google_open?1:0,b.release_override?1:0])]);await audit(u.email,'Settings saved',d.toISOString()+(b.release_override?' | Override active':''));return json({ok:true});
  }
  if(a==='audit')return json(await all('SELECT * FROM ccyc_audit ORDER BY id DESC LIMIT 250'));
- if(a==='previewTemplate')return template();
+ if(a==='templates'){const s=await settings();return json({active:s.active_template,ready:!!s.template_ready,rows:[await templateMeta('v2'),await templateMeta('v1'),...await all('SELECT id,title,name_y,created_at FROM ccyc_templates ORDER BY created_at DESC')]});}
+ if(a==='previewTemplate')return templateImage(b.template|| (await settings()).active_template);
+ if(a==='uploadTemplate'){
+   const title=clean(b.title,100),data=String(b.image||''),y=Number(b.name_y);
+   assert(title&&Number.isFinite(y)&&y>=.25&&y<=.65&&data.length>100&&data.length<1000000&&/^[A-Za-z0-9+/]+={0,2}$/.test(data),400,'Choose a valid compressed JPEG template and name position.');
+   assert(data.startsWith('/9j/'),400,'Only JPEG template images are accepted.');
+   const t=id();await run('INSERT INTO ccyc_templates(id,title,media_type,image_base64,name_y,created_at) VALUES(?,?,?,?,?,?)',[t,title,'image/jpeg',data,y,now()]);await audit(u.email,'Template uploaded',title);return json({id:t});
+ }
+ if(a==='selectTemplate'){const t=await templateMeta(b.template);await run('UPDATE ccyc_v2_settings SET active_template=?,template_ready=? WHERE id=1',[t.id,b.ready===true?1:0]);await audit(u.email,'Template selected',t.title+(b.ready?' (ready for issue)':' (draft)'));return json({ok:true});}
+ if(a==='accessBatch'){assert(Array.isArray(b.ids)&&b.ids.length>0&&b.ids.length<=10,400,'Select up to 10 per request.');const rows=[];for(const id of [...new Set(b.ids.map(String))]){let r=await person(id);if(!r)continue;let q=await ensurePortal(r);rows.push({name:r.name,email:r.email,phone:r.phone,organization:r.organization,code:q.short_code,pin:await pin(r,q)});}return json(rows);}
+ if(a==='bulkDecision'){assert(Array.isArray(b.ids)&&b.ids.length<=25&&b.ids.length>0&&['approved','denied','pending'].includes(b.status),400,'Select up to 25 participants per request.');const ids=[...new Set(b.ids.map(String))];const results=await db.batch(ids.map(id=>p("UPDATE ccyc_participants SET status=? WHERE id=? AND (attended_at IS NULL OR ?='approved')",[b.status,id,b.status])));const changed=results.reduce((n,r)=>n+r.meta.changes,0);await audit(u.email,'Bulk registration '+b.status,changed+' records');return json({changed});}
+ if(a==='mergeOrganization'){
+   const target=upper(b.target,240),sources=Array.isArray(b.sources)?[...new Set(b.sources.map(x=>clean(x,240)))]:[];assert(target&&sources.length&&sources.length<=40,400,'Select organizations and a replacement name.');
+   const results=await db.batch(sources.map(x=>p('UPDATE ccyc_participants SET organization=? WHERE organization=?',[target,x])));await audit(u.email,'Organization labels merged',sources.length+' aliases → '+target);return json({changed:results.reduce((n,r)=>n+r.meta.changes,0)});
+ }
  const r=await person(b.id);assert(r,404,'Participant not found.');
  if(a==='decision'){
    assert(['pending','approved','denied'].includes(b.status),400,'Invalid decision.');
@@ -138,10 +188,12 @@ export default {async fetch(request,env){
    try{const ch=await run('UPDATE ccyc_participants SET name=?,email=?,age=?,sex=?,phone=?,address=?,organization=?,position=? WHERE id=? AND (cert_ref IS NULL OR cert_name=?)',[v.name,v.email,v.age,v.sex,v.phone,v.address,v.organization,v.position,r.id,v.name]);assert(ch.meta.changes,409,'Certificate state changed. Refresh first.');}catch(e){if(String(e.message).includes('UNIQUE'))throw fail(409,'Email already registered.');throw e;}
    await audit(u.email,'Participant edited',v.name);return json({ok:true});
  }
- if(a==='pass')return json({code:r.status==='approved'?r.pass_code:null,tracking:r.tracking_code,name:r.name,status:r.status});
+ if(a==='pass'){const q=await ensurePortal(r);return json({code:r.status==='approved'?r.pass_code:null,tracking:q.short_code,pin:await pin(r,q),name:r.name,status:r.status});}
+ if(a==='rotateAccess'){const q=await ensurePortal(r);await db.batch([p('UPDATE ccyc_participants SET tracking_code=?,pass_code=? WHERE id=?',[random(),'CCYC-'+random(),r.id]),p('UPDATE ccyc_portal SET rotation=rotation+1 WHERE participant_id=?',[r.id]),p('DELETE FROM ccyc_portal_sessions WHERE participant_id=?',[r.id])]);await audit(u.email,'Access and QR rotated',r.id);return json({ok:true});}
+ if(a==='deleteParticipant'){assert(b.confirm===true&&clean(b.reason,300).length>=4,400,'Explicit confirmation and a reason are required.');await db.batch([p('DELETE FROM ccyc_portal_sessions WHERE participant_id=?',[r.id]),p('DELETE FROM ccyc_portal WHERE participant_id=?',[r.id]),p("UPDATE ccyc_audit SET detail='[Deleted participant record]' WHERE instr(upper(detail),upper(?))>0",[r.name]),p('DELETE FROM ccyc_participants WHERE id=?',[r.id])]);await audit(u.email,'Participant permanently deleted',r.id);return json({ok:true});}
  if(a==='manualCheck'){
    const reason=clean(b.reason,300);assert(reason.length>=4,400,'Enter the reason for manual attendance.');const d=b.recorded_at?new Date(b.recorded_at):new Date();assert(Number.isFinite(d.getTime())&&d.getTime()<=Date.now(),400,'Provide a valid past or current time.');
-   const ch=await run("UPDATE ccyc_participants SET attended_at=?,attendance_method='Manual',attendance_by=?,attendance_review='unreviewed' WHERE id=? AND attended_at IS NULL AND status='approved'",[d.toISOString(),u.email,r.id]);assert(ch.meta.changes,409,'Approve registration and ensure attendance is not already recorded.');await audit(u.email,'Manual attendance',r.name+': '+reason);return json({ok:true});
+   const ch=await run("UPDATE ccyc_participants SET attended_at=?,attendance_method='Manual',attendance_by=?,attendance_review='approved',reviewed_at=?,reviewed_by=? WHERE id=? AND attended_at IS NULL AND status='approved'",[d.toISOString(),u.email,now(),u.email,r.id]);assert(ch.meta.changes,409,'Approve registration and ensure attendance is not already recorded.');await audit(u.email,'Manual attendance',r.name+': '+reason);return json({ok:true});
  }
  if(a==='clearCheck'){
    const reason=clean(b.reason,300);assert(reason.length>=4,400,'Enter a correction reason.');const ch=await run("UPDATE ccyc_participants SET attended_at=NULL,attendance_method=NULL,attendance_by=NULL,attendance_review='unreviewed',reviewed_at=NULL,reviewed_by=NULL WHERE id=? AND cert_ref IS NULL",[r.id]);assert(ch.meta.changes,409,'Revoke the issued certificate before changing attendance.');await audit(u.email,'Attendance correction',r.name+': '+reason);return json({ok:true});
@@ -151,8 +203,8 @@ export default {async fetch(request,env){
    const ch=await run("UPDATE ccyc_participants SET attendance_review=?,reviewed_at=?,reviewed_by=? WHERE id=? AND attended_at IS NOT NULL AND status='approved' AND (cert_ref IS NULL OR ?='approved')",[b.status,now(),u.email,r.id,b.status]);assert(ch.meta.changes,409,'Attendance is missing or certificate must first be revoked.');await audit(u.email,'Attendance '+b.status,r.name);return json({ok:true});
  }
  if(a==='claimAdmin')return json(await issue(r,u.email));
- if(a==='templateAdmin'){assert(eligible(r,await settings())&&r.cert_ref,409,'Certificate is locked.');return template();}
- if(a==='revokeCert'){const reason=clean(b.reason,300);assert(reason.length>=4,400,'Enter a revocation reason.');const ch=await run("UPDATE ccyc_participants SET cert_ref=NULL,cert_issued_at=NULL,cert_name=NULL,attendance_review='unreviewed',reviewed_at=NULL,reviewed_by=NULL WHERE id=? AND cert_ref IS NOT NULL",[r.id]);assert(ch.meta.changes,409,'No certificate issued.');await audit(u.email,'Certificate revoked',r.name+': '+reason);return json({ok:true});}
+ if(a==='templateAdmin'){assert(eligible(r,await settings())&&r.cert_ref,409,'Certificate is pending release.');const q=await ensurePortal(r);return templateImage(q.cert_template||'v1');}
+ if(a==='revokeCert'){const reason=clean(b.reason,300);assert(reason.length>=4,400,'Enter a revocation reason.');const ch=await run("UPDATE ccyc_participants SET cert_ref=NULL,cert_issued_at=NULL,cert_name=NULL,attendance_review='rejected' WHERE id=? AND cert_ref IS NOT NULL",[r.id]);assert(ch.meta.changes,409,'No certificate issued.');await run('UPDATE ccyc_portal SET cert_template=NULL WHERE participant_id=?',[r.id]);await audit(u.email,'Certificate revoked',r.name+': '+reason);return json({ok:true});}
  throw fail(400,'Unknown action.');
  }catch(e){if(!e.status)console.error('CCYC API',e.name,e.message?.slice(0,180));return json({error:e.status?e.message:'Service unavailable. Check D1 binding, schema and Worker logs.'},e.status||503);}
 }};
