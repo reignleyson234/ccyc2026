@@ -1,90 +1,36 @@
-# Cloudflare free deployment — step by step
-## 1. Install prerequisites
-- A free account at https://dash.cloudflare.com/. Keep the Workers plan on Free.
-- Node.js 22 or newer (https://nodejs.org/).
-- Visual Studio Code (https://code.visualstudio.com/).
-- Extract the ZIP into a folder, then open that folder in VS Code. The terminal must be in the folder containing **package.json**, **wrangler.jsonc**, and **schema.sql**.
-- Windows: in VS Code use Terminal → New Terminal, and select **Command Prompt** if PowerShell blocks npm.
+# Update your existing CCYC2026 website on Cloudflare (no VS Code needed)
 
-## 2. Install dependencies and sign in
-Run these commands, one at a time:
-```sh
-npm ci
-npx wrangler login
-```
-Wrangler opens a browser; approve the login for your own Cloudflare account. If prompted in the dashboard, create a free workers.dev subdomain.
+This archive is an update, not a new website. Preserve your D1 data, Worker, secrets and URL.
 
-## 3. Create your free D1 database
-```sh
-npx wrangler d1 create ccyc2026
-```
-Copy the database_id from the command output. Open **wrangler.jsonc** with VS Code and replace only REPLACE_WITH_YOUR_D1_DATABASE_ID with the real ID. Keep the binding name DB and database_name ccyc2026. Save the file. If Wrangler already wrote the ID into the config, check that it is correct.
+## 1. Before the update: protect the existing data
+- In your GitHub repository, make sure you are on the main branch. Keep the old commit available to revert. Make the repository private before uploading private certificate artwork.
+- In Cloudflare, open D1 database `ccyc2026` > Console. Optionally enter `/bookmark` to retain the Time Travel bookmark and export a copy of your current participants using the existing admin portal. Keep any exports private.
+- Do not delete the database, re-create it, or change its ID.
 
-If you already created ccyc2026, use `npx wrangler d1 list` to find the existing database rather than creating a duplicate.
+## 2. Apply the additive D1 upgrade
+- Open `migration-v2.sql` from this archive (or the separately supplied SQL file).
+- In the same production D1 Console, paste and execute its SQL statements one at a time, in their listed order. Each ends at a semicolon. This creates four V2 tables and an index, marks prior valid unreviewed check-ins approved, and uppercases unissued names. Already issued certificates and explicitly rejected attendance remain intact.
+- To verify, run `/tables`. You should see `ccyc_v2_settings`, `ccyc_portal`, `ccyc_portal_sessions`, `ccyc_templates` in addition to existing tables. Do not run any DROP or DELETE commands.
 
-## 4. Create the tables in the live database
-```sh
-npm run db:remote
-```
-Confirm the remote execution prompt if asked. This creates six tables and initializes one settings row. It does not insert mock participants or an admin password.
+## 3. Upload the update to your existing GitHub project
+- Extract the ZIP.
+- Open `reignleyson234/ccyc2026` > main. Navigate to the exact existing folder containing `package.json`, `public`, `src`, and `wrangler.jsonc`. Based on your previous setup that folder is `CCYC2026_Cloudflare_Code_Only/CCYC2026-Cloudflare`.
+- Choose Add file > Upload files. Drag the **contents** of `CCYC2026-V2-UPDATE` into that existing folder (not the enclosing update folder). Commit the changes to main. If uploading in groups, commit after all files are uploaded or wait for the last build before using the site. Ensure the new `private`, `public`, `scripts` and `src` files are inside the existing project folder.
+- IMPORTANT: leave your existing `wrangler.jsonc` alone. It has your production D1 ID. The update intentionally does not contain it. Keep the existing Worker Runtime variables and secrets (`ADMIN_EMAIL`, `ADMIN_PASSWORD`) and D1 binding `DB`.
+- Your existing Cloudflare build settings should remain: build command `npm run build`, deploy command `npx wrangler deploy`, root directory = the existing nested project folder above.
 
-## 5. Publish the Worker and static website
-```sh
-npm run deploy
-```
-Wait for the deployed URL, such as https://ccyc2026.YOUR-SUBDOMAIN.workers.dev. Save that URL. This is a Worker with static assets, not a Pages-only site; no second website or separate backend is needed. If the Worker name is taken in your own account, change name in wrangler.jsonc and use the generated URL.
+## 4. Confirm the build and sign in
+- Workers & Pages > ccyc2026 > Deployments. Wait for the new GitHub build/deploy to succeed. If it fails, open its build log instead of creating another Worker.
+- Open the existing URL (at the last known setup, https://ccyc2026.ccydo.workers.dev/). Go to `/admin.html` and sign in using your existing runtime credentials. Refresh with Ctrl+F5. Confirm existing records and counts are present.
+- Verify that the Worker still shows the D1 `DB` binding and `ASSETS` binding. Do not share a newly generated admin password publicly.
 
-## 6. Configure your private administrator credentials
-Run one command at a time:
-```sh
-npx wrangler secret put ADMIN_EMAIL
-```
-When prompted for a secret value, enter your chosen admin email (for example reign@ccyc.com.ph).
-```sh
-npx wrangler secret put ADMIN_PASSWORD
-```
-Enter a **new, strong password of at least 12 characters**, ideally generated by a password manager. Do not reuse a password that was posted in chat or share it with volunteers. You do not need ownership of a mailbox merely to sign in; this value is the account identifier. These values stay server-side. Do not put them in public HTML/JS, the database table manually, a Git commit or the config file.
+## 5. Configure the event in the dashboard
+- **Applications:** Import CSV / Excel supports the exact Google Form headers in your actual response workbook. It previews the row count, maps the headers, skips duplicates, and lets you approve imported records. No real responses were embedded in the source.
+- **Access slips:** Distribute codes and private keys directly and privately. The short code is the visible ID; registered email/phone are alternate identifiers, not authentication by themselves. No automatic emailing or OTP service is required.
+- **Organizations:** inspect similar names, merge variants into the intended official name. Do not merge unrelated groups. Report exports use the current filters.
+- **Settings:** control Google pre-form, final portal and QR scanning independently. Enable or disable release and set the scheduled release time. Admin override skips the schedule, but still requires attendance and an approved template.
+- **Certificate templates:** the new supplied unsigned template is the initial V2 draft. Upload the signed version when available, preview the name on its line, select it and mark ready. The application does not fabricate signatures. No certificate is newly issued from an unready template.
+- **Participants:** check the portal on a phone; verify the access slip, confirm the profile once, download the QR, scan it using an authorized account, check attendance, and test release using an authorized test account before public event use. Remove your own test participant afterward.
 
-Alternatively in the Cloudflare dashboard select Workers & Pages → your Worker → Settings → Variables and Secrets. Add each named variable as a **Secret** (not plaintext), and deploy/save the change. The CLI secret put command creates and deploys a new Worker version.
-
-## 7. Sign in as administrator
-Open the URL shown by the deploy command and append **/admin.html**.
-Enter the private credentials you just set. The first valid login creates your admin account. No manually inserted account is needed. The public site does not show its credentials. Rotate ADMIN_PASSWORD in Cloudflare to invalidate old admin sessions.
-
-## 8. Configure event operations
-- In Applications approve registrations. Import Google Forms responses as CSV, add onsite participants, and privately share codes with people who did not register directly.
-- In Release settings, turn on QR scanning when the volunteers are ready. Save the settings. QR scanning is off initially.
-- Approve attendance after checking it. Scanning alone records presence but does not allow a certificate.
-- Release date defaults to Dec 31, 2026, 3:00 PM (Philippine time). Set a later date if needed and turn on Enable release. The release checks the real server time, not the participant device clock. Release is off initially.
-- Participants access /participant.html and verify their **private access code**. They can generate a PDF only after all the requirements are met. No email account, SMTP, Resend, or scheduled email job is needed.
-- To check a generated certificate independently, scan its printed QR or enter the CERT- reference at /verify.html. An issued reference remains valid until revoked. Suspending release stops additional downloads, not existing issued references.
-- Reports & exports provides CSV, XLSX and DOCX. Keep an authorized backup before and after the event.
-
-## 9. Existing Google Forms / Netlify data
-The official Google Form remains linked/embedded. It does NOT automatically write to D1. Download the linked Google Sheet as CSV and import in the admin dashboard: **Applications → Import Google CSV**. Map column names, then import. Duplicate registration emails are preserved/skipped. For previous Netlify data, export the participant CSV and import; the new database starts empty and generates new private codes. Verify and re-record historical attendance manually using the admin correction workflow. Do not treat imports as automatic approval or proof of attendance. Old QR codes, passwords, sessions and certificate references are not transferable automatically. Ask the organizing team to privately share new codes. If the previous Paolo attendance record is missing, verify it against the original attendance log rather than inventing one.
-
-## 10. Custom domain (optional)
-Your free workers.dev address is enough. If you already own a domain and its DNS zone is managed in Cloudflare, under Workers & Pages → your Worker → Settings → Domains & Routes, add a custom domain (e.g. congress.yourdomain.ph). Follow the DNS instructions and test HTTPS. Do not change your existing mail records. No sender domain or email DNS records are required. Cloudflare does not give you a free newly registered domain.
-
-## 11. Free plan and practical checks
-As documented by Cloudflare:
-- Workers Free: 100,000 Worker requests/day and 10 ms CPU per invocation; static assets are free and unlimited.
-- D1 Free: 5 million rows read/day, 100,000 rows written/day, 5 GB total across the account, 10 databases.
-- Free limits can cause requests to fail when exceeded. This app does not automatically upgrade you or promise unlimited usage. Keep the plan Free and inspect Worker/D1 metrics during the event. If quotas become tight, avoid unnecessary repeated dashboard refreshes.
-- No email or scheduled jobs consume additional quotas. PDF, QR and office reports are generated client-side.
-- Test at least one registration, approval, QR scan from a phone on HTTPS, attendance approval and certificate release (time-gated). The public link and private admin credentials should be tested from another device. Do not change the production clock or release restriction to simulate release; the included local automated test simulates time in isolated test data.
-- Sensitive participant information is stored in D1. Restrict accounts to authorized personnel, share codes privately, and follow the organization's retention and consent policies.
-
-Official documentation:
-https://developers.cloudflare.com/workers/platform/pricing/
-https://developers.cloudflare.com/d1/platform/pricing/
-https://developers.cloudflare.com/d1/get-started/
-https://developers.cloudflare.com/workers/configuration/secrets/
-
-## Local development (optional)
-Copy .dev.vars.example to .dev.vars; replace the sample password and email with local-only credentials. Use the configured D1 ID and run:
-```sh
-npm run db:local
-npm run dev
-```
-Open the URL printed by Wrangler. Local D1 records are separate from the live D1 database. Use `npm test` to exercise the automated isolated workflow.
+## 6. Restore if necessary
+If the new application fails, revert the GitHub update and redeploy the previous code. The additive tables do not prevent V1 from operating. Migration intentionally changes prior unreviewed check-ins to valid and normalizes unissued names, so a code-only revert does not reverse these data changes. Use your backup / D1 Time Travel only if you deliberately want to restore an earlier database snapshot; this also removes later changes. Never restore production casually.
