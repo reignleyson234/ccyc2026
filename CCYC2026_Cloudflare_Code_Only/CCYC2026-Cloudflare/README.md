@@ -1,27 +1,22 @@
-# ECO NA! Cebu City Youth Leaders Congress 2026 · Operations V2
+# ECO NA! · Cebu City Youth Leaders Congress 2026 — V3
 
-This update preserves the existing homepage, official logos, D1 database and Worker installation. It upgrades the administrator dashboard and participant portal without requiring email delivery. The replacement certificate artwork is the supplied unsigned V2 image; upload the signed version before releasing certificates.
+Production-source update for the existing Cloudflare Worker and D1 database. Keep your existing Worker URL, D1 database ID, secrets and participant records. This is not a new hosting project. The supplied event logos/banner and unsigned certificate template are preserved.
 
-**Existing installation:** follow `UPGRADE_FROM_V1.md`. Keep your existing `wrangler.jsonc` (especially the actual D1 database ID), runtime secrets and production data. Do not create a new database. The update intentionally omits `wrangler.jsonc`.
+## New features
+- Short access code (full CCYC2026-XXXX or four-character suffix) + registered Philippine mobile number. No separate verification key, email delivery or SMS provider. Code and phone must both match. Existing long tracking codes remain usable with their registered number. Keep short codes confidential.
+- Native registration includes all 80 Cebu City barangays (PSA PSGC) and eight requested T-shirt sizes. Existing records without these fields may be completed during the one-time portal review or by an admin. CSV/Excel mapping supports both fields.
+- T-shirt inventory shows all, approved or present totals by exact size (XXL and 2XL kept separate) and missing sizes. Download branded PDF summary, Excel or CSV.
+- Evaluation builder: editable required/optional questions, rating 1–5, frequency, custom choices, written answers, ordering, draft save, publish, open/close. Publishing creates a version; old responses remain linked and do not need to be re-submitted. Evaluation reports show response counts and percentages per question/version, plus individual answers and PDF/Excel/CSV exports.
+- Certificate eligibility is server-enforced: approved registration, valid attendance, evaluation completed, ready certificate template and release schedule/override. On evaluation submission, if already eligible, the PDF prepares automatically, with download and native Share/AirDrop when the browser/device supports PDF file sharing. Otherwise it remains pending. Existing certificate reference verification is preserved.
+- Volunteer permissions individually assignable by super admin. Changes revoke existing volunteer sessions; sign in again. Super-admin destructive actions, certificate template/release and permissions remain admin-only.
+- Participant status synchronizes to the D1 database; passive portal refresh every 30 seconds when no profile/evaluation form is being edited.
+- Existing registration, duplicate prevention, bulk approval, attendance, organization management, certificate templates, reports and light/dark admin theme remain.
 
-## Event workflow
+## Deployment
+See DEPLOYMENT.md. Import migration-v3.sql first using the existing D1 console. If the existing database is still V1, migrate to V2 first with migration-v2.sql. Install the source files inside the exact existing GitHub project folder. This archive omits wrangler.jsonc intentionally; keep the configured production version.
 
-1. Import actual Google Form XLSX/CSV responses through Applications, add participants manually, or accept final submissions through the website. Names are normalized to uppercase; duplicate emails or matching names and phones are skipped. Review suspected duplicate organization spellings separately and merge only after checking. Multiple legitimate delegates from the same organization are retained.
-2. Approve participants individually or select multiple pending rows for bulk approval. The participant can check their status from the portal. For imported and manually added records, privately distribute their access slip or access-slip CSV. Do not publish that CSV.
-3. Participants verify their short reference `CCYC2026-XXXX`, registered phone or registered email plus their private verification key. The key is necessary because a short reference, phone or email alone is insufficient proof of identity. Existing long access codes remain valid. Participants review their profile once; the server remembers their review. New devices require authentication again, but not another profile review.
-4. Enable QR scanning in settings. Admin or volunteer scans the branded attendance QR or enters the pass code; a valid scan immediately records and approves attendance without a second review. Duplicate scans preserve the initial time. Admin can also record or correct attendance manually.
-5. In Certificate templates, upload the signed artwork as an image and adjust the name position using the preview. Select it and explicitly mark it ready. Enable scheduled release or activate the administrator override to release immediately. The override bypasses the date, not the approved-registration, recorded-attendance or template-readiness requirements. Previously issued certificates retain their artwork version.
-6. Participants see registration, check-in time and certificate status. An eligible participant can generate their PDF without email. Public certificate references are separate from login credentials. Revoking a certificate invalidates its reference; restoring attendance allows a new issue. Previously downloaded PDFs cannot be remotely deleted.
-7. Reports: filter by status, organization and attendance; sort; export PDF, Excel, CSV or Word. The PDF includes the event banner and paginated table. Organization management flags similar names and provides a reviewed merge function. Deleting a participant permanently deletes their live record and portal access; old exported copies and provider backups may remain. Use the attendance reset action if the registration should be retained.
-8. Volunteers have individual names, customizable passwords (minimum 8 characters), and limited scanner privileges. The administrator can reset passwords or disable accounts.
-
-## Registration controls
-The Google pre-form link/embed and final participant registration are independently enabled. Both disabled means registration is closed on this website. To stop submissions made directly to the Google Form URL, also turn off accepting responses in Google Forms.
-
-## Data protection
-The real spreadsheet is not bundled or preloaded. Import it privately through the authenticated dashboard. Never put a `.dev.vars`, password, private access slips, personal records or database exports in GitHub. Use a private repository to protect private certificate artwork. Runtime secrets belong in Cloudflare's **Runtime variables and secrets**, not only Build variables. Change any credentials previously exposed in chat/screenshots.
+## Data and credentials
+Do not upload actual responses, exported access slips, secrets or database backups to a public GitHub repository. Make the source repository private. Use Runtime variables and secrets for administrator credentials. Change any password previously shared in screenshots. The new phone+short-code login is knowledge-based, not SMS verification; share codes privately and correct missing/incorrect phone numbers through the authorized admin.
 
 ## Local verification
-`npm ci`, `npm run build`, `npm test`. The tests use isolated temporary D1 databases. `npm run build` builds the bundled browser dependencies. No test records are written to the live database.
-
-For a completely new installation only, configure your own Wrangler file with `name`, `main: src/worker.mjs`, D1 binding `DB`, static assets binding `ASSETS`, and a Data rule for `**/*.webp`; initialize `schema.sql`. Existing installations must retain their working configuration and use the additive migration instead.
+Run npm ci, npm run build and npm test. Isolated Miniflare D1 tests use synthetic records only and do not touch production. See TEST-RESULTS.md.

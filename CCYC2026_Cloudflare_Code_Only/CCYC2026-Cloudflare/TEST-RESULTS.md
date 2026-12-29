@@ -1,7 +1,8 @@
-# V2 verification
-- PASS: automated Miniflare/D1 workflow, including running the migration twice against the existing V1 schema; retention of original records; duplicate import detection; old and new access verification; persistent one-time review; volunteer role restrictions; immediate valid QR attendance and preserved duplicate scan time; manual attendance; release override and template readiness; template version and certificate reference stability; organization merge; access rotation; deletion and invalidation of old portal, QR and certificate access.
-- PASS: browser smoke test with isolated D1 and a synthetic participant. Admin login, Applications view, branded QR/access slip, report PDF download, participant authentication, one-time profile review, certificate PDF download, reload without repeat review, light/dark switch, and image template upload. No browser JavaScript errors. Verified that authenticated portal hides the login form.
-- PASS: actual provided Excel workbook parser detected all 147 rows and matched the real response headers. The workbook's personal data was not inserted into the test database or packaged.
-- PASS: visual inspection of report PDF and certificate PDF confirmed the banner, logos, name line, supplied signatory labels and separate verification QR placement.
-- PASS: Wrangler deploy dry run recognized DB and ASSETS bindings. No real deployment was performed.
-- Limitations: real Cloudflare production deployment, live physical QR camera under venue lighting, production load and actual account permissions/DNS have not been exercised. The unsigned supplied design is included as a draft, not a signed certificate. Test participants, private test credentials and generated test PDFs are not included as live records.
+# V3 verification
+- Build: npm run build compiles QR, PDF, XLSX, DOCX, CSV browser bundles.
+- Isolated D1 automated integration test: migration from V1 and V2, repeat migrations, retention of legacy records, short-code/phone verification, invalid barangay/missing size rejection, approval, one-time review, QR auto-validation, duplicate scanning, template readiness gate, evaluation publication and required answers, one submission per participant, immutable question versions, evaluation report, volunteer authorization/session revocation, certificate gate, verification, import duplicate filtering, deletion, access rotation and manual attendance.
+- Source syntax checks run for worker and frontend scripts.
+- Browser-based end-to-end smoke test could not run because the local Chromium executable was unavailable. Camera, native PDF sharing/AirDrop and live hosted UI still require event-device verification after deployment.
+- The supplied certificate artwork is unsigned. No signatures were fabricated. Upload and authorize the signed final artwork before release.
+
+- Wrangler deployment dry-run: passed, with test D1 ID and assets binding; did not deploy or modify production.

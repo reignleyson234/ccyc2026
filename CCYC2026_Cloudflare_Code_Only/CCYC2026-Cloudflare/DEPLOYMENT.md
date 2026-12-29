@@ -1,36 +1,52 @@
-# Update your existing CCYC2026 website on Cloudflare (no VS Code needed)
+# V3 UPDATE — Cloudflare + GitHub (no VS Code)
 
-This archive is an update, not a new website. Preserve your D1 data, Worker, secrets and URL.
+## 1. Update the existing database first
+1. Cloudflare dashboard → Storage & databases → D1 → ccyc2026 → Console.
+2. Enter /tables. If ccyc_v2_settings and ccyc_portal are present, you are on V2. Otherwise run migration-v2.sql first (this migrates the existing attendance and original template state).
+3. Open migration-v3.sql with Notepad. Copy the six SQL statements and execute them individually in order, each ending in a semicolon. This is additive and safe to repeat. Do not run DROP, DELETE or reset the database.
+4. Enter /tables again. Confirm ccyc_v3_profile, ccyc_v3_permissions, ccyc_eval_form, ccyc_eval_responses exist. Existing registrations, check-ins, codes, templates and volunteer accounts are preserved.
+5. Optional but recommended: enter /bookmark before migration and privately export a current participant backup.
 
-## 1. Before the update: protect the existing data
-- In your GitHub repository, make sure you are on the main branch. Keep the old commit available to revert. Make the repository private before uploading private certificate artwork.
-- In Cloudflare, open D1 database `ccyc2026` > Console. Optionally enter `/bookmark` to retain the Time Travel bookmark and export a copy of your current participants using the existing admin portal. Keep any exports private.
-- Do not delete the database, re-create it, or change its ID.
+## 2. Update the correct GitHub folder
+Download and extract the ZIP. Open reignleyson234/ccyc2026 in GitHub, on main, then open:
+CCYC2026_Cloudflare_Code_Only/CCYC2026-Cloudflare
 
-## 2. Apply the additive D1 upgrade
-- Open `migration-v2.sql` from this archive (or the separately supplied SQL file).
-- In the same production D1 Console, paste and execute its SQL statements one at a time, in their listed order. Each ends at a semicolon. This creates four V2 tables and an index, marks prior valid unreviewed check-ins approved, and uppercases unissued names. Already issued certificates and explicitly rejected attendance remain intact.
-- To verify, run `/tables`. You should see `ccyc_v2_settings`, `ccyc_portal`, `ccyc_portal_sessions`, `ccyc_templates` in addition to existing tables. Do not run any DROP or DELETE commands.
+This folder must be the same one containing package.json, public, private, src, scripts, and wrangler.jsonc, as already configured in Cloudflare. If your current path differs, use its existing configured root directory.
 
-## 3. Upload the update to your existing GitHub project
-- Extract the ZIP.
-- Open `reignleyson234/ccyc2026` > main. Navigate to the exact existing folder containing `package.json`, `public`, `src`, and `wrangler.jsonc`. Based on your previous setup that folder is `CCYC2026_Cloudflare_Code_Only/CCYC2026-Cloudflare`.
-- Choose Add file > Upload files. Drag the **contents** of `CCYC2026-V2-UPDATE` into that existing folder (not the enclosing update folder). Commit the changes to main. If uploading in groups, commit after all files are uploaded or wait for the last build before using the site. Ensure the new `private`, `public`, `scripts` and `src` files are inside the existing project folder.
-- IMPORTANT: leave your existing `wrangler.jsonc` alone. It has your production D1 ID. The update intentionally does not contain it. Keep the existing Worker Runtime variables and secrets (`ADMIN_EMAIL`, `ADMIN_PASSWORD`) and D1 binding `DB`.
-- Your existing Cloudflare build settings should remain: build command `npm run build`, deploy command `npx wrangler deploy`, root directory = the existing nested project folder above.
+Click Add file → Upload files. In Windows File Explorer, open the extracted CCYC2026-V3-UPDATE folder. Drag the CONTENTS into GitHub's upload area, including all four directories (public, src, scripts, private). Do not upload the enclosing folder itself or the ZIP. Check the uploaded file list for actual nested files:
+- public/evaluation.html
+- public/congress-fields.js
+- public/admin.js
+- public/participant.js
+- src/worker.mjs
+- src/export-tools.mjs
+- scripts/build.mjs
+- private/certificate.webp
+- migration-v3.sql
+If GitHub's upload picker only accepts files, drag folders from File Explorer directly into the upload area. GitHub accepts at most 100 files per web upload; split into groups if necessary. Commit all groups before verifying the final deployment. Do not delete existing directories or the configured wrangler.jsonc. That file is intentionally absent from the update.
 
-## 4. Confirm the build and sign in
-- Workers & Pages > ccyc2026 > Deployments. Wait for the new GitHub build/deploy to succeed. If it fails, open its build log instead of creating another Worker.
-- Open the existing URL (at the last known setup, https://ccyc2026.ccydo.workers.dev/). Go to `/admin.html` and sign in using your existing runtime credentials. Refresh with Ctrl+F5. Confirm existing records and counts are present.
-- Verify that the Worker still shows the D1 `DB` binding and `ASSETS` binding. Do not share a newly generated admin password publicly.
+Commit with message "CCYC2026 V3 — evaluation and inventory". Keep the previous commit so it can be restored if needed.
 
-## 5. Configure the event in the dashboard
-- **Applications:** Import CSV / Excel supports the exact Google Form headers in your actual response workbook. It previews the row count, maps the headers, skips duplicates, and lets you approve imported records. No real responses were embedded in the source.
-- **Access slips:** Distribute codes and private keys directly and privately. The short code is the visible ID; registered email/phone are alternate identifiers, not authentication by themselves. No automatic emailing or OTP service is required.
-- **Organizations:** inspect similar names, merge variants into the intended official name. Do not merge unrelated groups. Report exports use the current filters.
-- **Settings:** control Google pre-form, final portal and QR scanning independently. Enable or disable release and set the scheduled release time. Admin override skips the schedule, but still requires attendance and an approved template.
-- **Certificate templates:** the new supplied unsigned template is the initial V2 draft. Upload the signed version when available, preview the name on its line, select it and mark ready. The application does not fabricate signatures. No certificate is newly issued from an unready template.
-- **Participants:** check the portal on a phone; verify the access slip, confirm the profile once, download the QR, scan it using an authorized account, check attendance, and test release using an authorized test account before public event use. Remove your own test participant afterward.
+## 3. Cloudflare build and check
+Workers & Pages → ccyc2026 → Deployments.
+Wait for the latest main build with your V3 commit message to succeed. Keep the existing:
+- Build: npm run build
+- Deploy: npx wrangler deploy
+- Root: CCYC2026_Cloudflare_Code_Only/CCYC2026-Cloudflare (or your already-working configured directory)
+- D1 binding: DB → ccyc2026
+- Runtime secrets: ADMIN_EMAIL and ADMIN_PASSWORD
+Do not reveal the admin password or put it in GitHub.
 
-## 6. Restore if necessary
-If the new application fails, revert the GitHub update and redeploy the previous code. The additive tables do not prevent V1 from operating. Migration intentionally changes prior unreviewed check-ins to valid and normalizes unissued names, so a code-only revert does not reverse these data changes. Use your backup / D1 Time Travel only if you deliberately want to restore an earlier database snapshot; this also removes later changes. Never restore production casually.
+Open https://ccyc2026.ccydo.workers.dev/admin.html and press Ctrl+F5. Sign in. Confirm the new sidebar items: T-shirt inventory, Evaluation builder, Evaluation reports. Check existing records remain visible. If the build fails, inspect the latest build log. If the site shows the old layout, verify the new nested files in the configured build directory and that the latest main commit is actually deployed.
+
+## 4. Prepare for event day
+- Evaluation builder: add and edit questions. Choose Rating 1–5, Frequency, Custom choices or Written response. Save draft while finalizing. Select Publish & open when final. Participants with valid attendance can answer only the current published form. Old responses are preserved by version.
+- Volunteer accounts: Permissions → choose allowed capabilities → Save. The volunteer signs in again.
+- T-shirt inventory: select All registered, Approved or Present and download PDF, Excel or CSV. Review missing shirt sizes; XXL and 2XL are separate options by request.
+- Certificate templates: upload the final authorized signed image, align participant name and mark Ready. The current supplied template remains unsigned unless replaced.
+- Release settings: schedule or override release. Even override requires valid attendance, completed evaluation and ready template.
+- Imported participants: provide each person's short access code privately. Their existing registered mobile number is their second login field, no separate key. Correct missing numbers through Applications.
+- Run a complete test using an authorized test participant: register, approve, review details, scan/check in, answer evaluation, download and open certificate PDF. Try a report PDF. Remove the test participant afterward. Actual camera availability, browser downloads and AirDrop should be checked on event devices.
+
+## 5. Backup / rollback
+Revert the GitHub commit if you need the prior application. V3 adds tables and does not overwrite existing participant registrations, attendance or certificate settings during migration. A prior app version will not enforce V3 evaluation requirements, so keep release disabled during any rollback. Never restore the whole D1 database unless intentionally restoring to a backup point, since it would remove later data.

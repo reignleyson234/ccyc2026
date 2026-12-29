@@ -1,0 +1,9 @@
+import {createServer} from 'node:http';import {readFile,stat} from 'node:fs/promises';import path from 'node:path';import {build} from 'esbuild';import {Miniflare} from 'miniflare';
+const compiled=await build({entryPoints:['src/worker.mjs'],bundle:true,platform:'browser',format:'esm',loader:{'.webp':'binary'},write:false});
+const mf=new Miniflare({modules:true,script:compiled.outputFiles[0].text,compatibilityDate:'2025-12-01',d1Databases:{DB:'ccyc-smoke'},bindings:{ADMIN_EMAIL:'test-admin@example.org',ADMIN_PASSWORD:'Local-Smoke-Password-Only'}});
+const db=await mf.getD1Database('DB'),sql=await readFile('schema.sql','utf8');await db.batch(sql.split(';').map(x=>x.trim()).filter(x=>x&&!x.startsWith('PRAGMA')).map(x=>db.prepare(x)));
+const base=path.resolve('public'),mime={'.html':'text/html','.js':'application/javascript','.css':'text/css','.webp':'image/webp','.ttf':'font/ttf'};
+const server=createServer(async(req,res)=>{try{let u=new URL(req.url,'http://127.0.0.1:8794');if(u.pathname==='/api'){let chunks=[];for await(const b of req)chunks.push(b);let r=await mf.dispatchFetch(u.href,{method:req.method,headers:req.headers,body:Buffer.concat(chunks)});res.writeHead(r.status,Object.fromEntries(r.headers));res.end(Buffer.from(await r.arrayBuffer()));return;}
+let f=path.resolve(base,u.pathname==='/'?'index.html':'.'+u.pathname);if(!f.startsWith(base+path.sep))throw Error('Invalid path');let data=await readFile(f);res.writeHead(200,{'Content-Type':mime[path.extname(f)]||'application/octet-stream','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-src https://docs.google.com; font-src 'self'; object-src 'none'"});res.end(data);
+}catch(e){res.writeHead(404);res.end('Not found')}});
+server.listen(8794,'127.0.0.1',()=>console.log('Smoke server ready'));process.on('SIGTERM',async()=>{server.close();await mf.dispose();process.exit(0)});
